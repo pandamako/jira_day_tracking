@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"jira-day-tracking/internal/config"
-	"jira-day-tracking/pkg/types"
+	"github.com/artembykov/jira_day_tracking/internal/config"
+	"github.com/artembykov/jira_day_tracking/pkg/types"
 )
 
 var (

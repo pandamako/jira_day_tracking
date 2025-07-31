@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"jira-day-tracking/internal/config"
-	"jira-day-tracking/pkg/types"
+	"github.com/artembykov/jira_day_tracking/internal/config"
+	"github.com/artembykov/jira_day_tracking/pkg/types"
 )
 
 func TestDefaultConfig(t *testing.T) {

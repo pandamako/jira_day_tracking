@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"jira-day-tracking/pkg/types"
+	"github.com/artembykov/jira_day_tracking/pkg/types"
 )
 
 // Config represents application configuration

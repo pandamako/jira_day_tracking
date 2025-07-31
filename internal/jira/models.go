@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"strings"
 	"time"
 )
 
@@ -32,16 +33,17 @@ type Issue struct {
 
 // Fields represents issue fields
 type Fields struct {
-	Summary     string    `json:"summary"`
-	Description string    `json:"description,omitempty"`
-	IssueType   IssueType `json:"issuetype,omitempty"`
-	Project     Project   `json:"project,omitempty"`
-	Status      Status    `json:"status,omitempty"`
-	Priority    Priority  `json:"priority,omitempty"`
-	Assignee    *User     `json:"assignee,omitempty"`
-	Reporter    *User     `json:"reporter,omitempty"`
-	Created     string    `json:"created,omitempty"`
-	Updated     string    `json:"updated,omitempty"`
+	Summary      string        `json:"summary"`
+	Description  string        `json:"description,omitempty"`
+	IssueType    IssueType     `json:"issuetype,omitempty"`
+	Project      Project       `json:"project,omitempty"`
+	Status       Status        `json:"status,omitempty"`
+	Priority     Priority      `json:"priority,omitempty"`
+	Assignee     *User         `json:"assignee,omitempty"`
+	Reporter     *User         `json:"reporter,omitempty"`
+	Created      string        `json:"created,omitempty"`
+	Updated      string        `json:"updated,omitempty"`
+	TimeTracking *TimeTracking `json:"timetracking,omitempty"`
 }
 
 // IssueType represents Jira issue type
@@ -119,19 +121,51 @@ type WorklogResponse struct {
 	Worklogs   []Worklog `json:"worklogs"`
 }
 
+// JiraTime is a custom time type that handles Jira's timestamp format
+type JiraTime time.Time
+
+// UnmarshalJSON implements json.Unmarshaler interface
+func (jt *JiraTime) UnmarshalJSON(data []byte) error {
+	str := string(data)
+	str = strings.Trim(str, `"`)
+
+	// Handle Jira's timestamp format: 2023-12-01T10:00:00.000+0000
+	// Convert +0000 to Z for RFC3339 parsing
+	if strings.HasSuffix(str, "+0000") {
+		str = strings.TrimSuffix(str, "+0000") + "Z"
+	}
+
+	t, err := time.Parse(time.RFC3339, str)
+	if err != nil {
+		// Try alternative format without milliseconds
+		t, err = time.Parse("2006-01-02T15:04:05Z", str)
+		if err != nil {
+			return err
+		}
+	}
+
+	*jt = JiraTime(t)
+	return nil
+}
+
+// Time returns the underlying time.Time
+func (jt JiraTime) Time() time.Time {
+	return time.Time(jt)
+}
+
 // Worklog represents a worklog entry
 type Worklog struct {
-	Self             string    `json:"self"`
-	Author           Author    `json:"author"`
-	UpdateAuthor     Author    `json:"updateAuthor,omitempty"`
-	Comment          string    `json:"comment,omitempty"`
-	Created          time.Time `json:"created"`
-	Updated          time.Time `json:"updated"`
-	Started          time.Time `json:"started"`
-	TimeSpent        string    `json:"timeSpent"`
-	TimeSpentSeconds int       `json:"timeSpentSeconds"`
-	ID               string    `json:"id"`
-	IssueID          string    `json:"issueId"`
+	Self             string   `json:"self"`
+	Author           Author   `json:"author"`
+	UpdateAuthor     Author   `json:"updateAuthor,omitempty"`
+	Comment          string   `json:"comment,omitempty"`
+	Created          JiraTime `json:"created"`
+	Updated          JiraTime `json:"updated"`
+	Started          JiraTime `json:"started"`
+	TimeSpent        string   `json:"timeSpent"`
+	TimeSpentSeconds int      `json:"timeSpentSeconds"`
+	ID               string   `json:"id"`
+	IssueID          string   `json:"issueId"`
 }
 
 // Author represents worklog author
@@ -268,6 +302,16 @@ func DefaultRetryConfig() RetryConfig {
 		BaseDelay:   1 * time.Second,
 		MaxDelay:    16 * time.Second,
 	}
+}
+
+// TimeTracking represents time tracking information
+type TimeTracking struct {
+	OriginalEstimate         string `json:"originalEstimate"`
+	RemainingEstimate        string `json:"remainingEstimate"`
+	TimeSpent                string `json:"timeSpent"`
+	OriginalEstimateSeconds  int    `json:"originalEstimateSeconds"`
+	RemainingEstimateSeconds int    `json:"remainingEstimateSeconds"`
+	TimeSpentSeconds         int    `json:"timeSpentSeconds"`
 }
 
 // CalculateBackoffDelay calculates exponential backoff delay

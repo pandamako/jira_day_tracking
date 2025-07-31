@@ -56,20 +56,23 @@
 ### Этап 3: Jira API интеграция
 **Время: 3-4 дня**
 
-#### 3.1 HTTP клиент (5 часов)
-- [ ] internal/jira/client.go
-- [ ] Basic Auth аутентификация
-- [ ] Обработка HTTP ошибок
-- [ ] Экспоненциальный backoff для rate limits (5 попыток)
-- [ ] Retry логика для временных ошибок
-- [ ] Unit тесты с mock HTTP
+#### 3.1 HTTP клиент (5 часов) ✅
+- [x] internal/jira/client.go
+- [x] Basic Auth аутентификация
+- [x] Обработка HTTP ошибок
+- [x] Экспоненциальный backoff для rate limits (5 попыток)
+- [x] Retry логика для временных ошибок
+- [x] Unit тесты с mock HTTP
 
-#### 3.2 Jira API методы (5 часов)
-- [ ] GetUserInfo() - получение информации о пользователе и timezone
-- [ ] SearchIssues() - поиск задач
-- [ ] GetWorklog() - получение worklog
-- [ ] Парсинг JSON ответов
-- [ ] Unit тесты API методов
+#### 3.2 Jira API методы (5 часов) ✅
+- [x] GetUserInfo() - получение информации о пользователе и timezone
+- [x] SearchIssues() - поиск задач
+- [x] GetIssueWorklogs() - получение worklog
+- [x] GetJiraConfiguration() - получение конфигурации Jira
+- [x] Парсинг JSON ответов с кастомным JiraTime типом
+- [x] Утилиты: ValidateProjectKey, ParseTimeSpent, FormatDuration
+- [x] Пагинация: GetAllIssueWorklogs, SearchAllIssues
+- [x] Unit тесты API методов
 
 #### 3.3 Integration тесты (4 часа)
 - [ ] Тесты с реальным Jira API

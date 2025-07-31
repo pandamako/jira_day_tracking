@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"jira-day-tracking/internal/jira"
+	"github.com/artembykov/jira_day_tracking/internal/jira"
 )
 
 func TestNewTimezoneHandler(t *testing.T) {
