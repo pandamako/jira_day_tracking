@@ -7,14 +7,52 @@ import (
 
 // UserTimeEntry represents time tracking data for a single user
 type UserTimeEntry struct {
-	UserName     string      `json:"userName"`
-	Email        string      `json:"email"`
-	TotalSeconds int         `json:"totalSeconds"`
-	TotalTime    string      `json:"totalTime"`
-	Issues       []IssueTime `json:"issues,omitempty"`
+	UserEmail    string `json:"userEmail"`
+	UserName     string `json:"userName"`
+	TotalTime    string `json:"totalTime"`
+	TotalSeconds int    `json:"totalSeconds"`
 }
 
-// IssueTime represents time spent on a specific issue
+// IssueTimeEntry represents time spent on a specific issue
+type IssueTimeEntry struct {
+	IssueKey     string `json:"issueKey"`
+	IssueSummary string `json:"issueSummary"`
+	TotalTime    string `json:"totalTime"`
+	TotalSeconds int    `json:"totalSeconds"`
+}
+
+// DetailedUserEntry represents detailed time tracking data for a user with issue breakdown
+type DetailedUserEntry struct {
+	UserEmail    string           `json:"userEmail"`
+	UserName     string           `json:"userName"`
+	TotalTime    string           `json:"totalTime"`
+	TotalSeconds int              `json:"totalSeconds"`
+	Issues       []IssueTimeEntry `json:"issues"`
+}
+
+// TimeTrackingSummary represents summary time tracking data without issue breakdown
+type TimeTrackingSummary struct {
+	Project      string          `json:"project"`
+	Date         string          `json:"date"`
+	Timezone     string          `json:"timezone"`
+	TotalTime    string          `json:"totalTime"`
+	TotalSeconds int             `json:"totalSeconds"`
+	Users        []UserTimeEntry `json:"users"`
+	NoDataFound  bool            `json:"noDataFound"`
+}
+
+// DetailedTimeTracking represents detailed time tracking data with issue breakdown
+type DetailedTimeTracking struct {
+	Project      string              `json:"project"`
+	Date         string              `json:"date"`
+	Timezone     string              `json:"timezone"`
+	TotalTime    string              `json:"totalTime"`
+	TotalSeconds int                 `json:"totalSeconds"`
+	Users        []DetailedUserEntry `json:"users"`
+	NoDataFound  bool                `json:"noDataFound"`
+}
+
+// IssueTime represents time spent on a specific issue (legacy)
 type IssueTime struct {
 	Key     string `json:"key"`
 	Summary string `json:"summary"`
@@ -22,7 +60,7 @@ type IssueTime struct {
 	Seconds int    `json:"seconds"`
 }
 
-// ProjectSummary represents the complete time tracking summary for a project
+// ProjectSummary represents the complete time tracking summary for a project (legacy)
 type ProjectSummary struct {
 	Project      string          `json:"project"`
 	Date         string          `json:"date"`

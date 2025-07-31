@@ -26,6 +26,8 @@ type APIClient interface {
 	GetJiraConfiguration(ctx context.Context) (*JiraConfiguration, error)
 	SearchIssues(ctx context.Context, jql string, startAt, maxResults int) (*SearchResponse, error)
 	GetIssueWorklogs(ctx context.Context, issueKey string, startAt, maxResults int) (*WorklogResponse, error)
+	SearchAllIssues(ctx context.Context, jql string) ([]Issue, error)
+	GetAllIssueWorklogs(ctx context.Context, issueKey string) ([]Worklog, error)
 }
 
 // JiraAPI implements APIClient interface
