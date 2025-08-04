@@ -259,22 +259,22 @@ func displayResults(result *jira.ProjectTimeTrackingResult) error {
 			Timezone:     result.Timezone,
 			TotalTime:    result.Formatted,
 			TotalSeconds: result.TotalSeconds,
-			Users:        make([]types.UserStatistics, len(result.Users)),
+			Users:        make([]types.DetailedUserEntry, len(result.Users)),
 		}
 
 		for i, user := range result.Users {
-			detailed.Users[i] = types.UserStatistics{
+			detailed.Users[i] = types.DetailedUserEntry{
 				UserName:     user.User.DisplayName,
-				Email:        user.User.EmailAddress,
+				UserEmail:    user.User.EmailAddress,
 				TotalTime:    user.Formatted,
 				TotalSeconds: user.TotalSeconds,
-				Issues:       make([]types.IssueStatistics, len(user.Issues)),
+				Issues:       make([]types.IssueTimeEntry, len(user.Issues)),
 			}
 
 			for j, issue := range user.Issues {
-				detailed.Users[i].Issues[j] = types.IssueStatistics{
-					Key:          issue.Issue.Key,
-					Summary:      issue.Issue.Summary,
+				detailed.Users[i].Issues[j] = types.IssueTimeEntry{
+					IssueKey:     issue.Issue.Key,
+					IssueSummary: issue.Issue.Fields.Summary,
 					TotalTime:    issue.Formatted,
 					TotalSeconds: issue.TotalSeconds,
 				}
@@ -290,13 +290,13 @@ func displayResults(result *jira.ProjectTimeTrackingResult) error {
 			Timezone:     result.Timezone,
 			TotalTime:    result.Formatted,
 			TotalSeconds: result.TotalSeconds,
-			Users:        make([]types.UserStatistics, len(result.Users)),
+			Users:        make([]types.UserTimeEntry, len(result.Users)),
 		}
 
 		for i, user := range result.Users {
-			summary.Users[i] = types.UserStatistics{
+			summary.Users[i] = types.UserTimeEntry{
 				UserName:     user.User.DisplayName,
-				Email:        user.User.EmailAddress,
+				UserEmail:    user.User.EmailAddress,
 				TotalTime:    user.Formatted,
 				TotalSeconds: user.TotalSeconds,
 			}

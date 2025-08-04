@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"jira-day-tracking/internal/config"
+	"github.com/artembykov/jira_day_tracking/internal/config"
 )
 
 func TestRootCommand(t *testing.T) {

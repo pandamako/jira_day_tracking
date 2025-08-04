@@ -60,6 +60,12 @@ type IssueTime struct {
 	Seconds int    `json:"seconds"`
 }
 
+// UserStatistics represents statistics for a user (alias for UserTimeEntry)
+type UserStatistics = UserTimeEntry
+
+// IssueStatistics represents statistics for an issue (alias for IssueTimeEntry)
+type IssueStatistics = IssueTimeEntry
+
 // ProjectSummary represents the complete time tracking summary for a project (legacy)
 type ProjectSummary struct {
 	Project      string          `json:"project"`

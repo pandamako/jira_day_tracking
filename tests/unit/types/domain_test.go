@@ -3,7 +3,7 @@ package types
 import (
 	"testing"
 
-	"jira-day-tracking/pkg/types"
+	"github.com/artembykov/jira_day_tracking/pkg/types"
 )
 
 func TestFormatTime(t *testing.T) {
