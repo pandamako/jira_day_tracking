@@ -6,6 +6,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/artembykov/jira_day_tracking/internal/errors"
+	"github.com/artembykov/jira_day_tracking/internal/logger"
 	"github.com/artembykov/jira_day_tracking/pkg/types"
 )
 
@@ -55,30 +57,41 @@ type ProjectTimeTrackingResult struct {
 func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projectKey, date string, detailed bool) (*ProjectTimeTrackingResult, error) {
 	// Validate project key
 	if err := ValidateProjectKey(projectKey); err != nil {
-		return nil, fmt.Errorf("invalid project key: %w", err)
+		return nil, errors.NewValidationError("project", projectKey, err)
 	}
 
 	// Validate date format
 	if _, err := time.Parse("2006-01-02", date); err != nil {
-		return nil, fmt.Errorf("invalid date format (expected YYYY-MM-DD): %w", err)
+		return nil, errors.NewValidationError("date", date, err).
+			WithUserMessage("Date must be in YYYY-MM-DD format")
 	}
 
-	// Get user timezone
-	userTimezone, err := s.getUserTimezone(ctx)
+	// Get user timezone with fallback
+	userTimezone, err := s.getUserTimezoneWithFallback(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get user timezone: %w", err)
+		// Log warning but continue with UTC
+		logger.LogTimezoneWarning("Failed to get user timezone", "UTC")
+		userTimezone = "UTC"
 	}
 
 	// Create timezone handler
 	timezoneHandler, err := NewTimezoneHandler(userTimezone)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create timezone handler: %w", err)
+		// Fallback to UTC if timezone is invalid
+		logger.LogTimezoneWarning(fmt.Sprintf("Invalid timezone '%s'", userTimezone), "UTC")
+		timezoneHandler, err = NewTimezoneHandler("UTC")
+		if err != nil {
+			return nil, errors.NewTimezoneError("UTC", err).
+				WithUserMessage("Failed to initialize timezone handling")
+		}
+		userTimezone = "UTC"
 	}
 
-	// Validate day bounds in user timezone (we'll use timezoneHandler for worklog filtering)
+	// Validate day bounds in user timezone
 	_, _, err = timezoneHandler.GetDayBounds(date)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get day bounds: %w", err)
+		return nil, errors.NewValidationError("date", date, err).
+			WithUserMessage("Invalid date for timezone calculations")
 	}
 
 	// Search for issues in project with time tracking
@@ -89,6 +102,8 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 	}
 
 	if len(issues) == 0 {
+		// Return structured "no data" result
+		logger.LogNoDataFound(projectKey, date)
 		return &ProjectTimeTrackingResult{
 			Project:     projectKey,
 			Date:        date,
@@ -103,10 +118,11 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 	userTimeMap := make(map[string]*UserTimeEntry)
 
 	for _, issue := range issues {
-		// Get all worklogs for this issue
+		// Get all worklogs for this issue with graceful degradation
 		worklogs, err := s.api.GetAllIssueWorklogs(ctx, issue.Key)
 		if err != nil {
-			// Log warning but continue with other issues
+			// Log warning but continue with other issues (graceful degradation)
+			logger.Warn("Failed to get worklogs for issue %s: %v", issue.Key, err)
 			continue
 		}
 
@@ -116,6 +132,8 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 			worklogTime := worklog.Started.Time()
 			inDay, err := timezoneHandler.IsWorklogInDay(worklogTime, date)
 			if err != nil {
+				// Log warning but continue with other worklogs
+				logger.Warn("Failed to check if worklog is in day for issue %s: %v", issue.Key, err)
 				continue
 			}
 			if inDay {
@@ -144,10 +162,11 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 
 			userEntry := userTimeMap[userKey]
 
-			// Parse worklog time
+			// Parse worklog time with graceful fallback
 			worklogDuration, err := ParseTimeSpent(worklog.TimeSpent)
 			if err != nil {
-				// Fallback to seconds if parsing fails
+				// Fallback to seconds if parsing fails (graceful degradation)
+				logger.Warn("Failed to parse time spent '%s' for worklog, using seconds: %v", worklog.TimeSpent, err)
 				worklogDuration = time.Duration(worklog.TimeSpentSeconds) * time.Second
 			}
 
@@ -231,19 +250,7 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 func (s *TimeTrackingService) getUserTimezone(ctx context.Context) (string, error) {
 	userInfo, err := s.api.GetUserInfo(ctx)
 	if err != nil {
-		// Try to get Jira instance default timezone as fallback
-		config, configErr := s.api.GetJiraConfiguration(ctx)
-		if configErr != nil {
-			// Both failed, fallback to UTC
-			return "UTC", nil
-		}
-
-		if config.TimeTrackingConfiguration.TimeZone != "" {
-			return config.TimeTrackingConfiguration.TimeZone, nil
-		}
-
-		// Final fallback to UTC
-		return "UTC", nil
+		return "", errors.NewTimezoneError("failed to get user info", err)
 	}
 
 	if userInfo.TimeZone != "" {
@@ -253,36 +260,54 @@ func (s *TimeTrackingService) getUserTimezone(ctx context.Context) (string, erro
 	// User timezone not set, try Jira instance default
 	config, err := s.api.GetJiraConfiguration(ctx)
 	if err != nil {
-		// Fallback to UTC
-		return "UTC", nil
+		return "", errors.NewTimezoneError("failed to get Jira configuration", err)
 	}
 
 	if config.TimeTrackingConfiguration.TimeZone != "" {
 		return config.TimeTrackingConfiguration.TimeZone, nil
 	}
 
-	// Final fallback to UTC
-	return "UTC", nil
+	// No timezone configuration found
+	return "", errors.NewTimezoneError("no timezone configuration found", nil)
+}
+
+// getUserTimezoneWithFallback retrieves user's timezone with graceful fallback to UTC
+func (s *TimeTrackingService) getUserTimezoneWithFallback(ctx context.Context) (string, error) {
+	timezone, err := s.getUserTimezone(ctx)
+	if err != nil {
+		// Log the warning and return UTC as fallback
+		logger.LogTimezoneWarning(fmt.Sprintf("Could not determine user timezone: %v", err), "UTC")
+		return "UTC", nil
+	}
+	return timezone, nil
 }
 
 // handleAPIError provides user-friendly error messages for API errors
 func (s *TimeTrackingService) handleAPIError(err error, projectKey string) error {
+	// Check if it's already an AppError
+	if appErr, ok := err.(*errors.AppError); ok {
+		return appErr
+	}
+
+	// Convert legacy APIError to new error system
 	if apiErr, ok := err.(*APIError); ok {
-		if apiErr.IsNotFound() {
-			return fmt.Errorf("project '%s' not found or you don't have access to it", projectKey)
-		}
-		if apiErr.IsForbidden() {
-			return fmt.Errorf("access denied to project '%s'", projectKey)
-		}
-		if apiErr.IsUnauthorized() {
-			return fmt.Errorf("authentication failed - please check your API credentials")
-		}
-		if apiErr.IsRateLimited() {
-			return fmt.Errorf("Jira API rate limit exceeded - please try again later")
+		switch {
+		case apiErr.IsNotFound():
+			return errors.NewNotFoundError(fmt.Sprintf("project '%s'", projectKey), apiErr).
+				WithUserMessage(fmt.Sprintf("Project '%s' not found or you don't have access to it", projectKey))
+		case apiErr.IsForbidden():
+			return errors.NewPermissionError(projectKey, apiErr)
+		case apiErr.IsUnauthorized():
+			return errors.NewAuthError("authentication failed", apiErr)
+		case apiErr.IsRateLimited():
+			return errors.NewRateLimitError(apiErr)
+		default:
+			return errors.NewProcessingError(fmt.Sprintf("API error: %s", apiErr.Error()), apiErr)
 		}
 	}
 
-	return fmt.Errorf("failed to retrieve data from Jira: %w", err)
+	// Generic error fallback
+	return errors.NewProcessingError("unknown API error", err)
 }
 
 // convertAuthorToUser converts Author to User type

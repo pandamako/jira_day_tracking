@@ -9,7 +9,11 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+
+	"github.com/artembykov/jira_day_tracking/internal/errors"
+	"github.com/artembykov/jira_day_tracking/internal/logger"
 )
 
 // Client represents a Jira HTTP client
@@ -70,19 +74,31 @@ func (e *APIError) IsRateLimited() bool {
 // NewClient creates a new Jira client
 func NewClient(config ClientConfig) (*Client, error) {
 	if config.BaseURL == "" {
-		return nil, fmt.Errorf("base URL is required")
+		return nil, errors.NewConfigError("base URL is required", nil)
 	}
 	if config.Email == "" {
-		return nil, fmt.Errorf("email is required")
+		return nil, errors.NewConfigError("email is required", nil)
 	}
 	if config.APIToken == "" {
-		return nil, fmt.Errorf("API token is required")
+		return nil, errors.NewConfigError("API token is required", nil)
 	}
 
 	// Validate base URL
-	_, err := url.Parse(config.BaseURL)
+	parsedURL, err := url.Parse(config.BaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
+		return nil, errors.NewConfigError("invalid base URL format", err).
+			WithDetails(fmt.Sprintf("URL: %s", config.BaseURL))
+	}
+
+	// Ensure base URL has proper scheme
+	if parsedURL.Scheme == "" {
+		return nil, errors.NewConfigError("base URL must include scheme (http:// or https://)", nil).
+			WithDetails(fmt.Sprintf("URL: %s", config.BaseURL))
+	}
+
+	// Validate it looks like a Jira Cloud URL
+	if !strings.Contains(config.BaseURL, "atlassian.net") && !strings.Contains(config.BaseURL, "localhost") {
+		logger.Warn("Base URL does not appear to be a standard Jira Cloud instance: %s", config.BaseURL)
 	}
 
 	timeout := config.Timeout
@@ -114,20 +130,20 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 	if body != nil {
 		jsonData, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+			return nil, errors.NewProcessingError("failed to marshal request body", err)
 		}
 		reqBody = bytes.NewBuffer(jsonData)
 	}
 
 	url := c.baseURL + endpoint
-
 	var lastErr error
 	const maxRetries = 5
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create request: %w", err)
+			return nil, errors.NewConnectionError("failed to create HTTP request", err).
+				WithDetails(fmt.Sprintf("URL: %s", url))
 		}
 
 		// Add authentication
@@ -142,15 +158,19 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
-			lastErr = fmt.Errorf("HTTP request failed: %w", err)
+			lastErr = errors.NewConnectionError("HTTP request failed", err).
+				WithDetails(fmt.Sprintf("Endpoint: %s", endpoint)).
+				WithRetryable(true)
 
-			// Don't retry on context cancellation or client errors
+			// Don't retry on context cancellation
 			if ctx.Err() != nil {
+				logger.ErrorWithCause("Request cancelled", ctx.Err())
 				return nil, lastErr
 			}
 
-			// Calculate backoff delay
+			// Log retry attempt
 			if attempt < maxRetries-1 {
+				logger.LogRetryAttempt(attempt+1, maxRetries, err, fmt.Sprintf("HTTP %s %s", method, endpoint))
 				delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
 				select {
 				case <-time.After(delay):
@@ -161,7 +181,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 					}
 					continue
 				case <-ctx.Done():
-					return nil, ctx.Err()
+					return nil, errors.NewConnectionError("request cancelled during retry", ctx.Err())
 				}
 			}
 			continue
@@ -172,7 +192,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			resp.Body.Close()
 
 			if attempt < maxRetries-1 {
-				// Exponential backoff for rate limiting
+				logger.LogRateLimitHit(fmt.Sprintf("attempt %d/%d", attempt+1, maxRetries))
 				delay := time.Duration(math.Pow(2, float64(attempt+1))) * time.Second
 				select {
 				case <-time.After(delay):
@@ -184,15 +204,13 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 					continue
 				case <-ctx.Done():
 					resp.Body.Close()
-					return nil, ctx.Err()
+					return nil, errors.NewConnectionError("request cancelled during rate limit retry", ctx.Err())
 				}
 			}
 
 			// Last attempt failed due to rate limiting
-			lastErr = &APIError{
-				StatusCode: resp.StatusCode,
-				Message:    "Rate limit exceeded after 5 retries",
-			}
+			lastErr = errors.NewRateLimitError(nil).
+				WithDetails(fmt.Sprintf("Endpoint: %s, Attempts: %d", endpoint, maxRetries))
 			continue
 		}
 
@@ -201,6 +219,9 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			resp.Body.Close()
 
 			if attempt < maxRetries-1 {
+				logger.LogRetryAttempt(attempt+1, maxRetries,
+					fmt.Errorf("server error: status %d", resp.StatusCode),
+					fmt.Sprintf("HTTP %s %s", method, endpoint))
 				delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
 				select {
 				case <-time.After(delay):
@@ -211,27 +232,112 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 					}
 					continue
 				case <-ctx.Done():
-					return nil, ctx.Err()
+					return nil, errors.NewConnectionError("request cancelled during server error retry", ctx.Err())
 				}
 			}
 
-			lastErr = &APIError{
-				StatusCode: resp.StatusCode,
-				Message:    "Server error after retries",
-			}
+			// Last attempt failed due to server error
+			lastErr = errors.NewConnectionError(
+				fmt.Sprintf("server error after %d retries", maxRetries),
+				fmt.Errorf("HTTP %d", resp.StatusCode)).
+				WithDetails(fmt.Sprintf("Endpoint: %s", endpoint))
 			continue
 		}
 
-		// For other status codes (success, client errors), return immediately
+		// Success - check for client errors that shouldn't be retried
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			// Parse error response for better error messages
+			apiErr := c.parseErrorResponse(resp)
+
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				return nil, errors.NewAuthError("authentication failed", apiErr).
+					WithDetails(fmt.Sprintf("Endpoint: %s", endpoint))
+			case http.StatusForbidden:
+				// Try to extract project from endpoint for better error message
+				project := c.extractProjectFromEndpoint(endpoint)
+				if project != "" {
+					return nil, errors.NewPermissionError(project, apiErr)
+				}
+				return nil, errors.NewPermissionError("resource", apiErr).
+					WithDetails(fmt.Sprintf("Endpoint: %s", endpoint))
+			case http.StatusNotFound:
+				resource := c.extractResourceFromEndpoint(endpoint)
+				return nil, errors.NewNotFoundError(resource, apiErr).
+					WithDetails(fmt.Sprintf("Endpoint: %s", endpoint))
+			default:
+				return nil, errors.NewProcessingError(
+					fmt.Sprintf("API request failed with status %d", resp.StatusCode),
+					apiErr).WithDetails(fmt.Sprintf("Endpoint: %s", endpoint))
+			}
+		}
+
+		// Success - return response
 		return resp, nil
 	}
 
-	// If we get here, all retries failed
+	// All retries exhausted
 	if lastErr != nil {
+		logger.LogAPIError(fmt.Sprintf("%s %s", method, endpoint), 0, lastErr)
 		return nil, lastErr
 	}
 
-	return nil, fmt.Errorf("request failed after %d attempts", maxRetries)
+	return nil, errors.NewConnectionError("all retry attempts failed", nil).
+		WithDetails(fmt.Sprintf("Endpoint: %s, Attempts: %d", endpoint, maxRetries))
+}
+
+// parseErrorResponse extracts error information from API response
+func (c *Client) parseErrorResponse(resp *http.Response) error {
+	if resp.Body == nil {
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Message:    http.StatusText(resp.StatusCode),
+		}
+	}
+
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Message:    "failed to read error response",
+		}
+	}
+
+	var apiErr APIError
+	if err := json.Unmarshal(body, &apiErr); err != nil {
+		// If we can't parse JSON, use raw body as message
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Message:    string(body),
+		}
+	}
+
+	apiErr.StatusCode = resp.StatusCode
+	return &apiErr
+}
+
+// extractProjectFromEndpoint tries to extract project key from endpoint path
+func (c *Client) extractProjectFromEndpoint(endpoint string) string {
+	// Look for project parameter in search endpoints
+	if strings.Contains(endpoint, "/search") && strings.Contains(endpoint, "project=") {
+		parts := strings.Split(endpoint, "project=")
+		if len(parts) > 1 {
+			projectPart := strings.Split(parts[1], "&")[0]
+			projectPart = strings.Trim(projectPart, "\"'")
+			return projectPart
+		}
+	}
+	return ""
+}
+
+// extractResourceFromEndpoint extracts resource name from endpoint for error messages
+func (c *Client) extractResourceFromEndpoint(endpoint string) string {
+	parts := strings.Split(endpoint, "/")
+	if len(parts) > 0 {
+		return parts[len(parts)-1]
+	}
+	return endpoint
 }
 
 // Get performs a GET request
