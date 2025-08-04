@@ -229,7 +229,7 @@ func TestJiraAPI_SearchIssues(t *testing.T) {
 					},
 				},
 			},
-			jql:        "project = TEST",
+			jql:        "project = \"TEST\"",
 			startAt:    0,
 			maxResults: 50,
 			wantErr:    false,
@@ -240,7 +240,7 @@ func TestJiraAPI_SearchIssues(t *testing.T) {
 			responseBody: map[string]interface{}{
 				"errorMessages": []string{"Project not found"},
 			},
-			jql:         "project = NOTFOUND",
+			jql:         "project = \"NOTFOUND\"",
 			startAt:     0,
 			maxResults:  50,
 			wantErr:     true,
@@ -252,7 +252,7 @@ func TestJiraAPI_SearchIssues(t *testing.T) {
 			responseBody: map[string]interface{}{
 				"errorMessages": []string{"Access denied"},
 			},
-			jql:         "project = SECRET",
+			jql:         "project = \"SECRET\"",
 			startAt:     0,
 			maxResults:  50,
 			wantErr:     true,
@@ -461,12 +461,17 @@ func TestBuildProjectJQL(t *testing.T) {
 		{
 			name:       "simple project key",
 			projectKey: "TEST",
-			expected:   "project = TEST",
+			expected:   "project = \"TEST\"",
 		},
 		{
 			name:       "project key with numbers",
 			projectKey: "PROJ123",
-			expected:   "project = PROJ123",
+			expected:   "project = \"PROJ123\"",
+		},
+		{
+			name:       "reserved JQL word",
+			projectKey: "AS",
+			expected:   "project = \"AS\"",
 		},
 	}
 
@@ -487,7 +492,7 @@ func TestBuildProjectWithTimeTrackingJQL(t *testing.T) {
 		{
 			name:       "project with time tracking",
 			projectKey: "TEST",
-			expected:   "project = TEST AND timespent > 0",
+			expected:   "project = \"TEST\" AND timespent > 0",
 		},
 	}
 
@@ -504,7 +509,7 @@ func TestBuildProjectWorklogUpdatedJQL(t *testing.T) {
 	endDate := time.Date(2023, 12, 1, 23, 59, 59, 0, time.UTC)
 
 	result := jira.BuildProjectWorklogUpdatedJQL("TEST", startDate, endDate)
-	expected := "project = TEST AND worklogDate >= 2023-12-01 AND worklogDate <= 2023-12-01"
+	expected := "project = \"TEST\" AND worklogDate >= 2023-12-01 AND worklogDate <= 2023-12-01"
 	assert.Equal(t, expected, result)
 }
 

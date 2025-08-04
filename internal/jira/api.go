@@ -208,19 +208,19 @@ func (api *JiraAPI) SearchAllIssues(ctx context.Context, jql string) ([]Issue, e
 
 // BuildProjectJQL builds JQL query for a specific project
 func BuildProjectJQL(projectKey string) string {
-	return fmt.Sprintf("project = %s", projectKey)
+	return fmt.Sprintf("project = \"%s\"", projectKey)
 }
 
 // BuildProjectWithTimeTrackingJQL builds JQL query for a project with time tracking
 func BuildProjectWithTimeTrackingJQL(projectKey string) string {
-	return fmt.Sprintf("project = %s AND timespent > 0", projectKey)
+	return fmt.Sprintf("project = \"%s\" AND timespent > 0", projectKey)
 }
 
 // BuildProjectWorklogUpdatedJQL builds JQL query for a project with worklogs updated in date range
 func BuildProjectWorklogUpdatedJQL(projectKey string, startDate, endDate time.Time) string {
 	start := startDate.Format("2006-01-02")
 	end := endDate.Format("2006-01-02")
-	return fmt.Sprintf("project = %s AND worklogDate >= %s AND worklogDate <= %s", projectKey, start, end)
+	return fmt.Sprintf("project = \"%s\" AND worklogDate >= %s AND worklogDate <= %s", projectKey, start, end)
 }
 
 // ValidateProjectKey validates Jira project key format
