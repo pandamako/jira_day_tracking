@@ -67,7 +67,7 @@ var (
 			{
 				Self:             "https://test.atlassian.net/rest/api/3/issue/10001/worklog/12345",
 				Author:           mockUser1,
-				Comment:          "Working on feature",
+				Comment:          jira.NewWorklogComment("Working on feature"),
 				Started:          "2023-12-01T09:00:00.000+0300",
 				TimeSpent:        "4h",
 				TimeSpentSeconds: 14400,
@@ -76,7 +76,7 @@ var (
 			{
 				Self:             "https://test.atlassian.net/rest/api/3/issue/10001/worklog/12346",
 				Author:           mockUser2,
-				Comment:          "Code review",
+				Comment:          jira.NewWorklogComment("Code review"),
 				Started:          "2023-12-01T14:00:00.000+0300",
 				TimeSpent:        "2h",
 				TimeSpentSeconds: 7200,

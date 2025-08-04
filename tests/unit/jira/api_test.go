@@ -436,7 +436,7 @@ func TestJiraAPI_GetIssueWorklogs(t *testing.T) {
 				assert.Equal(t, "user123", worklog.Author.AccountID)
 				assert.Equal(t, "test@example.com", worklog.Author.EmailAddress)
 				assert.Equal(t, "Test User", worklog.Author.DisplayName)
-				assert.Equal(t, "Fixed the bug", worklog.Comment)
+				assert.Equal(t, "Fixed the bug", worklog.Comment.String())
 				assert.Equal(t, "2h", worklog.TimeSpent)
 				assert.Equal(t, 7200, worklog.TimeSpentSeconds)
 

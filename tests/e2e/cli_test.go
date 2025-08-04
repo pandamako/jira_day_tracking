@@ -77,7 +77,7 @@ var (
 			{
 				Self:             "https://test.atlassian.net/rest/api/3/issue/10001/worklog/12345",
 				Author:           mockUser1,
-				Comment:          "Working on authentication logic",
+				Comment:          jira.NewWorklogComment("Working on authentication logic"),
 				Started:          "2023-12-01T09:00:00.000+0300",
 				TimeSpent:        "4h",
 				TimeSpentSeconds: 14400,
@@ -86,7 +86,7 @@ var (
 			{
 				Self:             "https://test.atlassian.net/rest/api/3/issue/10001/worklog/12346",
 				Author:           mockUser2,
-				Comment:          "Code review and testing",
+				Comment:          jira.NewWorklogComment("Code review and testing"),
 				Started:          "2023-12-01T14:00:00.000+0300",
 				TimeSpent:        "2h 30m",
 				TimeSpentSeconds: 9000,
@@ -95,7 +95,7 @@ var (
 			{
 				Self:             "https://test.atlassian.net/rest/api/3/issue/10002/worklog/12347",
 				Author:           mockUser1,
-				Comment:          "Database troubleshooting",
+				Comment:          jira.NewWorklogComment("Database troubleshooting"),
 				Started:          "2023-12-01T16:00:00.000+0300",
 				TimeSpent:        "1h 30m",
 				TimeSpentSeconds: 5400,

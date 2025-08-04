@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -153,19 +154,116 @@ func (jt JiraTime) Time() time.Time {
 	return time.Time(jt)
 }
 
+// WorklogComment represents a worklog comment that can be either a string or Document object
+type WorklogComment struct {
+	text string
+}
+
+// UnmarshalJSON implements json.Unmarshaler to handle both string and Document formats
+func (wc *WorklogComment) UnmarshalJSON(data []byte) error {
+	// First try to unmarshal as a string
+	var str string
+	if err := json.Unmarshal(data, &str); err == nil {
+		wc.text = str
+		return nil
+	}
+
+	// If that fails, try to unmarshal as a Document object
+	var doc DocumentComment
+	if err := json.Unmarshal(data, &doc); err == nil {
+		wc.text = doc.ExtractText()
+		return nil
+	}
+
+	// If both fail, it might be null or invalid - treat as empty string
+	wc.text = ""
+	return nil
+}
+
+// String returns the text content of the comment
+func (wc WorklogComment) String() string {
+	return wc.text
+}
+
+// NewWorklogComment creates a new WorklogComment from a string
+func NewWorklogComment(text string) WorklogComment {
+	return WorklogComment{text: text}
+}
+
+// MarshalJSON implements json.Marshaler
+func (wc WorklogComment) MarshalJSON() ([]byte, error) {
+	return json.Marshal(wc.text)
+}
+
+// DocumentComment represents the Atlassian Document Format
+type DocumentComment struct {
+	Type    string                   `json:"type"`
+	Version int                      `json:"version"`
+	Content []DocumentContentElement `json:"content"`
+}
+
+// DocumentContentElement represents an element in Document content
+type DocumentContentElement struct {
+	Type    string                   `json:"type"`
+	Content []DocumentContentElement `json:"content,omitempty"`
+	Text    string                   `json:"text,omitempty"`
+}
+
+// ExtractText recursively extracts text from Document structure
+func (dc DocumentComment) ExtractText() string {
+	return dc.extractTextFromElements(dc.Content)
+}
+
+// extractTextFromElements recursively extracts text from content elements
+func (dc DocumentComment) extractTextFromElements(elements []DocumentContentElement) string {
+	var result strings.Builder
+	var hasContent bool
+
+	for _, element := range elements {
+		if element.Text != "" {
+			// Add space before text if we already have content and this text doesn't start with space
+			if hasContent && !strings.HasPrefix(element.Text, " ") && result.Len() > 0 {
+				lastChar := result.String()[result.Len()-1:]
+				if lastChar != " " && lastChar != "\n" && lastChar != "\t" {
+					result.WriteString(" ")
+				}
+			}
+			result.WriteString(element.Text)
+			hasContent = true
+		}
+
+		if len(element.Content) > 0 {
+			childText := dc.extractTextFromElements(element.Content)
+			if childText != "" {
+				// Add space before child content if needed
+				if hasContent && !strings.HasPrefix(childText, " ") && result.Len() > 0 {
+					lastChar := result.String()[result.Len()-1:]
+					if lastChar != " " && lastChar != "\n" && lastChar != "\t" {
+						result.WriteString(" ")
+					}
+				}
+				result.WriteString(childText)
+				hasContent = true
+			}
+		}
+	}
+
+	return strings.TrimSpace(result.String())
+}
+
 // Worklog represents a worklog entry
 type Worklog struct {
-	Self             string   `json:"self"`
-	Author           Author   `json:"author"`
-	UpdateAuthor     Author   `json:"updateAuthor,omitempty"`
-	Comment          string   `json:"comment,omitempty"`
-	Created          JiraTime `json:"created"`
-	Updated          JiraTime `json:"updated"`
-	Started          JiraTime `json:"started"`
-	TimeSpent        string   `json:"timeSpent"`
-	TimeSpentSeconds int      `json:"timeSpentSeconds"`
-	ID               string   `json:"id"`
-	IssueID          string   `json:"issueId"`
+	Self             string         `json:"self"`
+	Author           Author         `json:"author"`
+	UpdateAuthor     Author         `json:"updateAuthor,omitempty"`
+	Comment          WorklogComment `json:"comment,omitempty"`
+	Created          JiraTime       `json:"created"`
+	Updated          JiraTime       `json:"updated"`
+	Started          JiraTime       `json:"started"`
+	TimeSpent        string         `json:"timeSpent"`
+	TimeSpentSeconds int            `json:"timeSpentSeconds"`
+	ID               string         `json:"id"`
+	IssueID          string         `json:"issueId"`
 }
 
 // Author represents worklog author
