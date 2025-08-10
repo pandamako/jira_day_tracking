@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"strings"
 	"time"
@@ -126,13 +127,15 @@ func NewClient(config ClientConfig) (*Client, error) {
 // makeRequest performs an HTTP request with authentication and retry logic
 func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body interface{}) (*http.Response, error) {
 	var reqBody io.Reader
+	var bodyData []byte
 
 	if body != nil {
-		jsonData, err := json.Marshal(body)
+		var err error
+		bodyData, err = json.Marshal(body)
 		if err != nil {
 			return nil, errors.NewProcessingError("failed to marshal request body", err)
 		}
-		reqBody = bytes.NewBuffer(jsonData)
+		reqBody = bytes.NewBuffer(bodyData)
 	}
 
 	url := c.baseURL + endpoint
@@ -156,8 +159,13 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			req.Header.Set("Content-Type", "application/json")
 		}
 
+		// Log the request
+		c.logRequest(req, bodyData)
+
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
+			logger.Error("HTTP request failed: %v", err)
+
 			lastErr = errors.NewConnectionError("HTTP request failed", err).
 				WithDetails(fmt.Sprintf("Endpoint: %s", endpoint)).
 				WithRetryable(true)
@@ -176,8 +184,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 				case <-time.After(delay):
 					// Reset request body for retry
 					if body != nil {
-						jsonData, _ := json.Marshal(body)
-						reqBody = bytes.NewBuffer(jsonData)
+						reqBody = bytes.NewBuffer(bodyData)
 					}
 					continue
 				case <-ctx.Done():
@@ -186,6 +193,9 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 			}
 			continue
 		}
+
+		// Log the response
+		// c.logResponse(resp)
 
 		// Check for rate limiting
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -198,8 +208,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 				case <-time.After(delay):
 					// Reset request body for retry
 					if body != nil {
-						jsonData, _ := json.Marshal(body)
-						reqBody = bytes.NewBuffer(jsonData)
+						reqBody = bytes.NewBuffer(bodyData)
 					}
 					continue
 				case <-ctx.Done():
@@ -227,8 +236,7 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 				case <-time.After(delay):
 					// Reset request body for retry
 					if body != nil {
-						jsonData, _ := json.Marshal(body)
-						reqBody = bytes.NewBuffer(jsonData)
+						reqBody = bytes.NewBuffer(bodyData)
 					}
 					continue
 				case <-ctx.Done():
@@ -284,6 +292,82 @@ func (c *Client) makeRequest(ctx context.Context, method, endpoint string, body 
 
 	return nil, errors.NewConnectionError("all retry attempts failed", nil).
 		WithDetails(fmt.Sprintf("Endpoint: %s, Attempts: %d", endpoint, maxRetries))
+}
+
+// logRequest logs detailed information about the HTTP request
+func (c *Client) logRequest(req *http.Request, bodyData []byte) {
+	logger.Debug("=== HTTP REQUEST ===")
+	logger.Debug("Method: %s", req.Method)
+	logger.Debug("URL: %s", req.URL.String())
+
+	// Log headers (mask sensitive ones)
+	logger.Debug("Headers:")
+	for name, values := range req.Header {
+		if strings.ToLower(name) == "authorization" {
+			logger.Debug("  %s: [MASKED]", name)
+		} else {
+			for _, value := range values {
+				logger.Debug("  %s: %s", name, value)
+			}
+		}
+	}
+
+	// Log request body if present
+	if bodyData != nil && len(bodyData) > 0 {
+		logger.Debug("Request Body:")
+		logger.Debug("%s", string(bodyData))
+	}
+
+	// Log raw request dump (with auth masked)
+	if dump, err := httputil.DumpRequestOut(req, true); err == nil {
+		// Mask authorization header in dump
+		dumpStr := string(dump)
+		if strings.Contains(dumpStr, "Authorization: Basic") {
+			lines := strings.Split(dumpStr, "\n")
+			for i, line := range lines {
+				if strings.HasPrefix(line, "Authorization: Basic") {
+					lines[i] = "Authorization: Basic [MASKED]"
+				}
+			}
+			dumpStr = strings.Join(lines, "\n")
+		}
+		logger.Debug("Raw Request Dump:")
+		logger.Debug("%s", dumpStr)
+	}
+	logger.Debug("===================")
+}
+
+// logResponse logs detailed information about the HTTP response
+func (c *Client) logResponse(resp *http.Response) {
+	logger.Debug("=== HTTP RESPONSE ===")
+	logger.Debug("Status: %s", resp.Status)
+	logger.Debug("Status Code: %d", resp.StatusCode)
+
+	// Log response headers
+	logger.Debug("Headers:")
+	for name, values := range resp.Header {
+		for _, value := range values {
+			logger.Debug("  %s: %s", name, value)
+		}
+	}
+
+	// Read and log response body, then restore it
+	if resp.Body != nil {
+		bodyBytes, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if err == nil {
+			logger.Debug("Response Body:")
+			logger.Debug("%s", string(bodyBytes))
+
+			// Restore the body for further reading
+			resp.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+		} else {
+			logger.Error("Failed to read response body: %v", err)
+		}
+	}
+
+	logger.Debug("====================")
 }
 
 // parseErrorResponse extracts error information from API response

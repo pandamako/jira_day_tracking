@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/artembykov/jira_day_tracking/internal/logger"
 )
 
 // JiraConfiguration represents Jira instance configuration
@@ -84,6 +86,10 @@ func (api *JiraAPI) GetJiraConfiguration(ctx context.Context) (*JiraConfiguratio
 
 // SearchIssues searches for issues using JQL (Jira Query Language)
 func (api *JiraAPI) SearchIssues(ctx context.Context, jql string, startAt, maxResults int) (*SearchResponse, error) {
+	// Log JQL query for verbose output
+	logger.Verbose("JQL Query: %s", jql)
+	logger.Verbose("Search parameters: startAt=%d, maxResults=%d", startAt, maxResults)
+
 	// Build query parameters
 	params := url.Values{}
 	params.Set("jql", jql)
@@ -93,6 +99,7 @@ func (api *JiraAPI) SearchIssues(ctx context.Context, jql string, startAt, maxRe
 	params.Set("expand", "")
 
 	endpoint := "/rest/api/3/search?" + params.Encode()
+	logger.Verbose("Full search endpoint: %s", endpoint)
 
 	resp, err := api.client.Get(ctx, endpoint)
 	if err != nil {
@@ -117,6 +124,10 @@ func (api *JiraAPI) SearchIssues(ctx context.Context, jql string, startAt, maxRe
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to decode search result: %w", err)
 	}
+
+	// Log search results
+	logger.Verbose("Search completed: found %d total issues, returning %d issues (page %d-%d)",
+		result.Total, len(result.Issues), startAt, startAt+len(result.Issues))
 
 	return &result, nil
 }
@@ -153,14 +164,20 @@ func (api *JiraAPI) GetIssueWorklogs(ctx context.Context, issueKey string, start
 		return nil, fmt.Errorf("failed to decode worklog result: %w", err)
 	}
 
+	logger.Verbose("Worklogs for issue %s: found %d total worklogs, returning %d worklogs",
+		issueKey, result.Total, len(result.Worklogs))
+
 	return &result, nil
 }
 
 // GetAllIssueWorklogs retrieves all worklogs for an issue, handling pagination
 func (api *JiraAPI) GetAllIssueWorklogs(ctx context.Context, issueKey string) ([]Worklog, error) {
+	logger.Verbose("Fetching all worklogs for issue: %s", issueKey)
+
 	var allWorklogs []Worklog
 	startAt := 0
 	maxResults := 50 // Jira default page size
+	pageNum := 1
 
 	for {
 		result, err := api.GetIssueWorklogs(ctx, issueKey, startAt, maxResults)
@@ -176,18 +193,25 @@ func (api *JiraAPI) GetAllIssueWorklogs(ctx context.Context, issueKey string) ([
 		}
 
 		startAt += maxResults
+		pageNum++
 	}
 
+	logger.Verbose("Retrieved %d total worklogs for issue %s", len(allWorklogs), issueKey)
 	return allWorklogs, nil
 }
 
 // SearchAllIssues retrieves all issues matching JQL, handling pagination
 func (api *JiraAPI) SearchAllIssues(ctx context.Context, jql string) ([]Issue, error) {
+	logger.Verbose("Starting paginated search for all issues with JQL: %s", jql)
+
 	var allIssues []Issue
 	startAt := 0
 	maxResults := 50 // Reasonable page size
+	pageNum := 1
 
 	for {
+		logger.Verbose("Fetching page %d (items %d-%d)", pageNum, startAt, startAt+maxResults-1)
+
 		result, err := api.SearchIssues(ctx, jql, startAt, maxResults)
 		if err != nil {
 			return nil, err
@@ -201,8 +225,10 @@ func (api *JiraAPI) SearchAllIssues(ctx context.Context, jql string) ([]Issue, e
 		}
 
 		startAt += maxResults
+		pageNum++
 	}
 
+	logger.Verbose("Paginated search completed: retrieved %d total issues across %d pages", len(allIssues), pageNum)
 	return allIssues, nil
 }
 
@@ -217,10 +243,48 @@ func BuildProjectWithTimeTrackingJQL(projectKey string) string {
 }
 
 // BuildProjectWorklogUpdatedJQL builds JQL query for a project with worklogs updated in date range
+// Uses worklogDate field which filters issues that have worklogs on specific dates
 func BuildProjectWorklogUpdatedJQL(projectKey string, startDate, endDate time.Time) string {
 	start := startDate.Format("2006-01-02")
 	end := endDate.Format("2006-01-02")
+
+	// If it's the same day, use single date format
+	if start == end {
+		return fmt.Sprintf("project = \"%s\" AND worklogDate = %s", projectKey, start)
+	}
+
 	return fmt.Sprintf("project = \"%s\" AND worklogDate >= %s AND worklogDate <= %s", projectKey, start, end)
+}
+
+// BuildProjectWorklogUpdatedAlternativeJQL builds an alternative JQL query using updated field
+// This is a fallback if worklogDate field is not supported
+func BuildProjectWorklogUpdatedAlternativeJQL(projectKey string, startDate, endDate time.Time) string {
+	start := startDate.Format("2006-01-02")
+	end := endDate.Format("2006-01-02")
+
+	// Use updated field which tracks when issues were last modified
+	// This is less precise but more widely supported
+	if start == end {
+		return fmt.Sprintf("project = \"%s\" AND updated >= %s AND updated < %s",
+			projectKey, start, endDate.AddDate(0, 0, 1).Format("2006-01-02"))
+	}
+
+	return fmt.Sprintf("project = \"%s\" AND updated >= %s AND updated <= %s", projectKey, start, end)
+}
+
+// BuildProjectWithTimeTrackingAndDateJQL builds JQL for project with time tracking and date range
+// This combines time tracking filter with date range
+func BuildProjectWithTimeTrackingAndDateJQL(projectKey string, startDate, endDate time.Time) string {
+	start := startDate.Format("2006-01-02")
+	end := endDate.Format("2006-01-02")
+
+	if start == end {
+		return fmt.Sprintf("project = \"%s\" AND timespent > 0 AND updated >= %s AND updated < %s",
+			projectKey, start, endDate.AddDate(0, 0, 1).Format("2006-01-02"))
+	}
+
+	return fmt.Sprintf("project = \"%s\" AND timespent > 0 AND updated >= %s AND updated <= %s",
+		projectKey, start, end)
 }
 
 // ValidateProjectKey validates Jira project key format

@@ -82,6 +82,20 @@ Examples:
 		// Set defaults for optional fields
 		cfg.SetDefaults()
 
+		// Log configuration in verbose mode
+		logger.Verbose("Application configuration:")
+		logger.Verbose("  Base URL: %s", cfg.BaseURL)
+		logger.Verbose("  Email: %s", cfg.Email)
+		logger.Verbose("  Project: %s", cfg.Project)
+		logger.Verbose("  Date: %s", cfg.Date)
+		logger.Verbose("  Format: %s", cfg.Format)
+		logger.Verbose("  Detailed: %t", cfg.Detailed)
+		if len(cfg.APIKey) > 8 {
+			logger.Verbose("  API Token: %s... (length: %d)", cfg.APIKey[:8], len(cfg.APIKey))
+		} else {
+			logger.Verbose("  API Token: [SHORT TOKEN] (length: %d)", len(cfg.APIKey))
+		}
+
 		// Validate all required fields
 		if err := cfg.ValidateRequired(); err != nil {
 			return errors.NewConfigError("configuration validation failed", err)
@@ -197,11 +211,14 @@ func validateCLIFlags() error {
 
 // runApplication contains the main application logic
 func runApplication(ctx context.Context) error {
+	logger.Verbose("Starting application with 5 minute timeout")
+
 	// Create context with timeout
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
 	// Create Jira client
+	logger.Verbose("Creating Jira client...")
 	clientConfig := jira.ClientConfig{
 		BaseURL:   cfg.BaseURL,
 		Email:     cfg.Email,
@@ -214,12 +231,15 @@ func runApplication(ctx context.Context) error {
 	if err != nil {
 		return handleApplicationError(err)
 	}
+	logger.Verbose("Jira client created successfully")
 
 	// Create API and service
 	api := jira.NewJiraAPI(client)
 	service := jira.NewTimeTrackingService(api)
+	logger.Verbose("Jira API and service initialized")
 
 	// Get time tracking data
+	logger.Verbose("Retrieving time tracking data...")
 	result, err := service.GetProjectTimeTracking(ctx, cfg.Project, cfg.Date, cfg.Detailed)
 	if err != nil {
 		return handleApplicationError(err)
@@ -227,23 +247,30 @@ func runApplication(ctx context.Context) error {
 
 	// Handle no data case
 	if result.NoDataFound {
+		logger.Verbose("No time tracking data found for the specified criteria")
 		logger.LogNoDataFound(cfg.Project, cfg.Date)
 		return nil
 	}
 
 	// Format and display results
+	logger.Verbose("Formatting and displaying results...")
 	return displayResults(result)
 }
 
 // displayResults formats and displays the time tracking results
 func displayResults(result *jira.ProjectTimeTrackingResult) error {
+	logger.Verbose("Preparing to format results in %s format (detailed=%t)", cfg.Format, cfg.Detailed)
+	logger.Verbose("Result summary: %d users, total time %s", len(result.Users), result.Formatted)
+
 	var formatterInstance formatter.Formatter
 	var err error
 
 	switch types.OutputFormat(cfg.Format) {
 	case types.OutputFormatTable:
+		logger.Verbose("Using table formatter")
 		formatterInstance = formatter.NewTableFormatter(nil)
 	case types.OutputFormatJSON:
+		logger.Verbose("Using JSON formatter")
 		formatterInstance = formatter.NewJSONFormatter(nil)
 	default:
 		return errors.NewValidationError("format", cfg.Format, nil).
@@ -308,8 +335,10 @@ func displayResults(result *jira.ProjectTimeTrackingResult) error {
 		return errors.NewProcessingError("failed to format output", err)
 	}
 
+	logger.Verbose("Output formatting completed, displaying results...")
 	// Output to stdout
 	fmt.Print(output)
+	logger.Verbose("Results displayed successfully")
 	return nil
 }
 

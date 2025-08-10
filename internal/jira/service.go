@@ -55,6 +55,7 @@ type ProjectTimeTrackingResult struct {
 
 // GetProjectTimeTracking retrieves and aggregates time tracking data for a project on a specific date
 func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projectKey, date string, detailed bool) (*ProjectTimeTrackingResult, error) {
+	logger.Verbose("Starting time tracking analysis for project '%s' on date '%s' (detailed=%t)", projectKey, date, detailed)
 	// Validate project key
 	if err := ValidateProjectKey(projectKey); err != nil {
 		return nil, errors.NewValidationError("project", projectKey, err)
@@ -94,15 +95,23 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 			WithUserMessage("Invalid date for timezone calculations")
 	}
 
-	// Search for issues in project with time tracking
-	jql := BuildProjectWithTimeTrackingJQL(projectKey)
-	issues, err := s.api.SearchAllIssues(ctx, jql)
+	// Use date bounds in user timezone for JQL query
+	startOfDay, endOfDay, err := timezoneHandler.GetDayBounds(date)
+	if err != nil {
+		return nil, errors.NewValidationError("date", date, err).
+			WithUserMessage("Invalid date for timezone calculations")
+	}
+
+	// Try different JQL strategies with fallbacks
+	issues, jqlUsed, err := s.searchIssuesWithFallback(ctx, projectKey, startOfDay, endOfDay, userTimezone)
 	if err != nil {
 		return nil, s.handleAPIError(err, projectKey)
 	}
+	logger.Verbose("Successfully used JQL strategy: %s", jqlUsed)
 
 	if len(issues) == 0 {
 		// Return structured "no data" result
+		logger.Verbose("No issues found with time tracking for project '%s'", projectKey)
 		logger.LogNoDataFound(projectKey, date)
 		return &ProjectTimeTrackingResult{
 			Project:     projectKey,
@@ -115,9 +124,12 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 	}
 
 	// Aggregate time tracking data
+	logger.Verbose("Found %d issues with time tracking, processing worklogs...", len(issues))
 	userTimeMap := make(map[string]*UserTimeEntry)
 
-	for _, issue := range issues {
+	for i, issue := range issues {
+		logger.Verbose("Processing issue %d/%d: %s", i+1, len(issues), issue.Key)
+
 		// Get all worklogs for this issue with graceful degradation
 		worklogs, err := s.api.GetAllIssueWorklogs(ctx, issue.Key)
 		if err != nil {
@@ -127,6 +139,7 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 		}
 
 		// Filter worklogs by date
+		logger.Verbose("Issue %s has %d total worklogs, filtering by date %s", issue.Key, len(worklogs), date)
 		var dayWorklogs []Worklog
 		for _, worklog := range worklogs {
 			worklogTime := worklog.Started.Time()
@@ -142,8 +155,11 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 		}
 
 		if len(dayWorklogs) == 0 {
+			logger.Verbose("Issue %s has no worklogs for date %s, skipping", issue.Key, date)
 			continue
 		}
+
+		logger.Verbose("Issue %s has %d worklogs for date %s", issue.Key, len(dayWorklogs), date)
 
 		// Aggregate by user
 		for _, worklog := range dayWorklogs {
@@ -202,6 +218,7 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 	}
 
 	// Convert map to sorted slice
+	logger.Verbose("Aggregation complete: found time entries for %d users", len(userTimeMap))
 	users := make([]UserTimeEntry, 0, len(userTimeMap))
 	var totalProjectTime time.Duration
 	var totalProjectSeconds int
@@ -242,6 +259,9 @@ func (s *TimeTrackingService) GetProjectTimeTracking(ctx context.Context, projec
 		Formatted:    FormatDuration(totalProjectTime),
 		NoDataFound:  len(users) == 0,
 	}
+
+	logger.Verbose("Time tracking analysis completed: %d users, total time %s (%d seconds)",
+		len(users), FormatDuration(totalProjectTime), totalProjectSeconds)
 
 	return result, nil
 }
@@ -369,6 +389,71 @@ func anySubstring(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// searchIssuesWithFallback tries different JQL strategies to find issues with worklogs on the given date
+func (s *TimeTrackingService) searchIssuesWithFallback(ctx context.Context, projectKey string, startOfDay, endOfDay time.Time, timezone string) ([]Issue, string, error) {
+	logger.Verbose("Trying adaptive JQL query strategies for date range: %s to %s (timezone: %s)",
+		startOfDay.Format("2006-01-02 15:04:05"),
+		endOfDay.Format("2006-01-02 15:04:05"),
+		timezone)
+
+	// Strategy 1: Use worklogDate field (most precise, but may not be supported in all Jira versions)
+	jql1 := BuildProjectWorklogUpdatedJQL(projectKey, startOfDay, endOfDay)
+	logger.Verbose("Strategy 1 - Trying worklogDate JQL: %s", jql1)
+
+	issues, err := s.api.SearchAllIssues(ctx, jql1)
+	if err == nil {
+		logger.Verbose("Strategy 1 successful: found %d issues", len(issues))
+		return issues, "worklogDate field", nil
+	}
+	logger.Verbose("Strategy 1 failed: %v", err)
+
+	// Strategy 2: Use updated field with time tracking filter (broader search, but more reliable)
+	jql2 := BuildProjectWithTimeTrackingAndDateJQL(projectKey, startOfDay, endOfDay)
+	logger.Verbose("Strategy 2 - Trying updated+timespent JQL: %s", jql2)
+
+	issues, err = s.api.SearchAllIssues(ctx, jql2)
+	if err == nil {
+		logger.Verbose("Strategy 2 successful: found %d issues", len(issues))
+		return issues, "updated field + timespent", nil
+	}
+	logger.Verbose("Strategy 2 failed: %v", err)
+
+	// Strategy 3: Use only updated field (broadest search)
+	jql3 := BuildProjectWorklogUpdatedAlternativeJQL(projectKey, startOfDay, endOfDay)
+	logger.Verbose("Strategy 3 - Trying updated field JQL: %s", jql3)
+
+	issues, err = s.api.SearchAllIssues(ctx, jql3)
+	if err == nil {
+		logger.Verbose("Strategy 3 successful: found %d issues", len(issues))
+		return issues, "updated field only", nil
+	}
+	logger.Verbose("Strategy 3 failed: %v", err)
+
+	// Strategy 4: Fallback to all issues with time tracking (no date filter in JQL)
+	jql4 := BuildProjectWithTimeTrackingJQL(projectKey)
+	logger.Verbose("Strategy 4 - Fallback to all timespent issues JQL: %s", jql4)
+
+	issues, err = s.api.SearchAllIssues(ctx, jql4)
+	if err == nil {
+		logger.Verbose("Strategy 4 successful: found %d issues (will filter worklogs in code)", len(issues))
+		return issues, "all timespent issues (filtered in code)", nil
+	}
+	logger.Verbose("Strategy 4 failed: %v", err)
+
+	// Strategy 5: Last resort - all issues in project (no filters)
+	jql5 := BuildProjectJQL(projectKey)
+	logger.Verbose("Strategy 5 - Last resort, all project issues JQL: %s", jql5)
+
+	issues, err = s.api.SearchAllIssues(ctx, jql5)
+	if err == nil {
+		logger.Verbose("Strategy 5 successful: found %d issues (will filter everything in code)", len(issues))
+		return issues, "all project issues (filtered in code)", nil
+	}
+
+	// All strategies failed
+	return nil, "all strategies failed", err
 }
 
 // GetTimeTrackingSummary returns a summary without detailed issue breakdown

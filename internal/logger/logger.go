@@ -5,27 +5,34 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 )
 
 // Logger represents a simple logger for the application
 type Logger struct {
-	errorLogger *log.Logger
-	infoLogger  *log.Logger
+	errorLogger    *log.Logger
+	infoLogger     *log.Logger
+	debugEnabled   bool
+	verboseEnabled bool
 }
 
 // New creates a new logger instance
 func New() *Logger {
 	return &Logger{
-		errorLogger: log.New(os.Stderr, "ERROR: ", log.LstdFlags|log.Lshortfile),
-		infoLogger:  log.New(os.Stdout, "INFO: ", log.LstdFlags),
+		errorLogger:    log.New(os.Stderr, "ERROR: ", log.LstdFlags|log.Lshortfile),
+		infoLogger:     log.New(os.Stdout, "INFO: ", log.LstdFlags),
+		debugEnabled:   isDebugEnabled(),
+		verboseEnabled: isVerboseEnabled(),
 	}
 }
 
 // NewWithWriters creates a logger with custom writers
 func NewWithWriters(errorWriter, infoWriter io.Writer) *Logger {
 	return &Logger{
-		errorLogger: log.New(errorWriter, "ERROR: ", log.LstdFlags|log.Lshortfile),
-		infoLogger:  log.New(infoWriter, "INFO: ", log.LstdFlags),
+		errorLogger:    log.New(errorWriter, "ERROR: ", log.LstdFlags|log.Lshortfile),
+		infoLogger:     log.New(infoWriter, "INFO: ", log.LstdFlags),
+		debugEnabled:   isDebugEnabled(),
+		verboseEnabled: isVerboseEnabled(),
 	}
 }
 
@@ -59,10 +66,18 @@ func (l *Logger) Warn(format string, args ...interface{}) {
 	l.errorLogger.Printf("WARN: "+format, args...)
 }
 
-// Debug logs debug information (currently disabled in production)
+// Debug logs debug information (enabled by JIRA_DEBUG=true environment variable)
 func (l *Logger) Debug(format string, args ...interface{}) {
-	// Debug logging is currently disabled for simplicity
-	// In production builds, this would be a no-op
+	if l.debugEnabled {
+		l.infoLogger.Printf("DEBUG: "+format, args...)
+	}
+}
+
+// Verbose logs verbose information (enabled by JIRA_VERBOSE=true environment variable)
+func (l *Logger) Verbose(format string, args ...interface{}) {
+	if l.verboseEnabled {
+		l.infoLogger.Printf("VERBOSE: "+format, args...)
+	}
 }
 
 // Fatal logs an error and exits the program
@@ -104,6 +119,43 @@ func Warn(format string, args ...interface{}) {
 // Debug logs debug information using the default logger
 func Debug(format string, args ...interface{}) {
 	defaultLogger.Debug(format, args...)
+}
+
+// Verbose logs verbose information using the default logger
+func Verbose(format string, args ...interface{}) {
+	defaultLogger.Verbose(format, args...)
+}
+
+// isDebugEnabled checks environment variables for debug mode
+func isDebugEnabled() bool {
+	debug := os.Getenv("JIRA_DEBUG")
+	return strings.ToLower(debug) == "true" || debug == "1"
+}
+
+// isVerboseEnabled checks environment variables for verbose mode
+func isVerboseEnabled() bool {
+	verbose := os.Getenv("JIRA_VERBOSE")
+	return strings.ToLower(verbose) == "true" || verbose == "1"
+}
+
+// EnableDebug enables debug logging
+func EnableDebug() {
+	defaultLogger.debugEnabled = true
+}
+
+// DisableDebug disables debug logging
+func DisableDebug() {
+	defaultLogger.debugEnabled = false
+}
+
+// EnableVerbose enables verbose logging
+func EnableVerbose() {
+	defaultLogger.verboseEnabled = true
+}
+
+// DisableVerbose disables verbose logging
+func DisableVerbose() {
+	defaultLogger.verboseEnabled = false
 }
 
 // Fatal logs an error and exits using the default logger
